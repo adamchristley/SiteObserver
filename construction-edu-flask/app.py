@@ -6,11 +6,13 @@ from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from uuid import uuid4
+from hashlib import sha256
+import re
 import hmac
 import os
 import secrets
 
-from flask import Flask, jsonify, request, send_from_directory, session
+from flask import Flask, g, jsonify, request, send_from_directory, session
 from crs.pipeline import create_from_text, revise_from_text
 from crs.assistant import CRSAssistant, model_available
 from crs.document_rag import OSHAIndex, get_index
@@ -93,6 +95,52 @@ def prompt():
     })
 
 
+
+# A browser workspace is not an individual identity. Its persistent, opaque,
+# HttpOnly cookie scopes the saved assessment directory under shared sign-in.
+WORKSPACE_COOKIE = 'crs_workspace'
+WORKSPACE_SCOPES = {'actual', 'proposed', 'hypothetical'}
+
+
+def workspace_token():
+    token = request.cookies.get(WORKSPACE_COOKIE, '')
+    return token if re.fullmatch(r'[A-Za-z0-9_-]{43}', token) else None
+
+
+def with_workspace_cookie(response, token):
+    response.set_cookie(WORKSPACE_COOKIE, token, max_age=365*24*60*60,
+                        secure=True, httponly=True, samesite='Strict', path='/')
+    return response
+
+
+def workspace_key(token):
+    return sha256(token.encode()).hexdigest()
+
+
+def owns_branch(engine, sid, branch):
+    with engine._db() as db:
+        return db.execute(
+            'SELECT 1 FROM crs_workspace_assessments WHERE workspace_key=? AND scenario_id=? AND branch=?',
+            (g.workspace, sid, branch)).fetchone() is not None
+
+
+def save_assessment(engine, view, scope, name):
+    if not getattr(g, 'workspace', None):
+        return
+    with engine._db() as db:
+        db.execute('INSERT INTO crs_workspace_assessments '
+                   '(workspace_key, scenario_id, branch, scope, name, updated_at) VALUES (?,?,?,?,?,?) '
+                   'ON CONFLICT(workspace_key, scenario_id, branch) DO UPDATE SET updated_at=excluded.updated_at',
+                   (g.workspace, view['scenario_id'], view['branch'], scope, name[:80],
+                    datetime.now(timezone.utc).isoformat()))
+
+
+def assessment_metadata(engine, sid, branch):
+    with engine._db() as db:
+        return db.execute('SELECT scope,name FROM crs_workspace_assessments WHERE workspace_key=? AND scenario_id=? AND branch=?',
+                          (g.workspace, sid, branch)).fetchone()
+
+
 def crs_protected(route):
     @wraps(route)
     def wrapper(*args, **kwargs):
@@ -110,7 +158,22 @@ def crs_protected(route):
         if os.environ.get('CRS_REQUIRE_DURABLE_DB') == '1' and not os.environ.get('CRS_DATABASE_URL'):
             return jsonify({'error': 'Durable CRS database must be configured'}), 503
         try:
-            return route(CRSEngine(), *args, **kwargs)
+            engine = CRSEngine()
+            g.workspace = None
+            if web_ok and not bearer_ok:
+                token = workspace_token()
+                if not token:
+                    return jsonify({'error': 'Refresh your browser session before continuing'}), 403
+                g.workspace = workspace_key(token)
+                payload = request.get_json(silent=True) if request.is_json else {}
+                payload = payload if isinstance(payload, dict) else {}
+                sid = kwargs.get('sid') or payload.get('scenario_id')
+                branch = (payload.get('from_branch', 'base') if route.__name__ == 'new_branch'
+                          else payload.get('branch', request.args.get('branch', 'base')))
+                if sid and (not isinstance(sid, str) or not isinstance(branch, str)
+                            or not owns_branch(engine, sid, branch)):
+                    return jsonify({'error': 'Assessment not found in this workspace'}), 404
+            return route(engine, *args, **kwargs)
         except CRSInputError as exc:
             return jsonify({'error': str(exc)}), 400
         except CRSNotFound as exc:
@@ -139,13 +202,17 @@ def web_login():
     session.permanent = True
     session['crs_research'] = True
     session['csrf'] = secrets.token_urlsafe(32)
-    return jsonify({'authenticated': True, 'csrf_token': session['csrf']})
+    token = workspace_token() or secrets.token_urlsafe(32)
+    return with_workspace_cookie(jsonify({'authenticated': True, 'csrf_token': session['csrf']}), token)
 
 
 @app.get('/api/crs/web/session')
 def web_session():
     ok = bool(app.secret_key and session.get('crs_research'))
-    return jsonify({'authenticated': ok, 'csrf_token': session.get('csrf') if ok else None})
+    response = jsonify({'authenticated': ok, 'csrf_token': session.get('csrf') if ok else None})
+    if ok and not workspace_token():
+        return with_workspace_cookie(response, secrets.token_urlsafe(32))
+    return response
 
 
 @app.post('/api/crs/web/logout')
@@ -155,6 +222,30 @@ def web_logout():
         return jsonify({'error': 'Unauthorized'}), 403
     session.clear()
     return jsonify({'authenticated': False})
+
+
+
+@app.route('/api/crs/web/assessments', methods=['GET', 'POST'])
+@crs_protected
+def web_assessments(engine):
+    if not g.workspace:
+        return jsonify({'error': 'Browser workspace session required'}), 403
+    if request.method == 'GET':
+        with engine._db() as db:
+            rows = db.execute('SELECT scenario_id,branch,scope,name,updated_at FROM crs_workspace_assessments '
+                              'WHERE workspace_key=? ORDER BY updated_at DESC LIMIT 200', (g.workspace,)).fetchall()
+        return jsonify([dict(row) for row in rows])
+    payload = json_payload()
+    scope = payload.get('scope', 'actual')
+    name = payload.get('name', 'Untitled assessment')
+    if not isinstance(scope, str) or scope not in WORKSPACE_SCOPES or not isinstance(name, str) or not name.strip():
+        raise CRSInputError('Valid assessment scope and name required')
+    # No invented site fact: a null depth is discarded by engine.create.
+    view = engine.create({'depth_ft': None})
+    if scope != 'actual':
+        view = CRSAssistant(engine, index=get_index()).fork(view['scenario_id'], scope+'-'+uuid4().hex[:20], 'base')
+    save_assessment(engine, view, scope, name.strip())
+    return jsonify(view), 201
 
 
 @app.get('/api/crs/assistant/status')
@@ -189,6 +280,11 @@ def assistant_message(engine):
     response = CRSAssistant(engine, index=get_index()).analyze(
         payload.get('text'), payload.get('scenario_id'),
         payload.get('branch', 'base'), payload.get('expected_version'))
+    if response.get('scenario') and g.workspace:
+        view = response['scenario']
+        meta = assessment_metadata(engine, view['scenario_id'], view['branch'])
+        save_assessment(engine, view, meta['scope'] if meta else 'actual',
+                        meta['name'] if meta else payload['text'].strip()[:80])
     return jsonify(response), (201 if response.get('scenario') and not payload.get('scenario_id') else 200)
 
 
@@ -264,7 +360,9 @@ def osha_for_scenario(engine, sid):
 @crs_protected
 def create_scenario(engine):
     payload = json_payload()
-    return jsonify(engine.create(payload.get('conditions'))), 201
+    view = engine.create(payload.get('conditions'))
+    save_assessment(engine, view, 'actual', 'Structured assessment')
+    return jsonify(view), 201
 
 
 @app.post('/api/crs/nl/scenarios')
@@ -272,7 +370,12 @@ def create_scenario(engine):
 def create_nl_scenario(engine):
     """Extract explicit facts from English and create a versioned scenario."""
     payload = json_payload()
-    return jsonify(create_from_text(engine, payload.get('text'))), 201
+    result = create_from_text(engine, payload.get('text'))
+    if g.workspace:
+        view = result.get('scenario', result)
+        if view.get('scenario_id'):
+            save_assessment(engine, view, 'actual', str(payload.get('text', 'Assessment'))[:80])
+    return jsonify(result), 201
 
 
 @app.post('/api/crs/nl/scenarios/<sid>/messages')
@@ -306,8 +409,13 @@ def update_conditions(engine, sid):
 @crs_protected
 def new_branch(engine, sid):
     payload = json_payload()
-    return jsonify(CRSAssistant(engine, index=get_index()).fork(
-        sid, payload.get('name'), payload.get('from_branch', 'base'))), 201
+    scope = payload.get('scope', 'hypothetical')
+    if not isinstance(scope, str) or scope not in {'proposed', 'hypothetical'}:
+        raise CRSInputError('Branch scope must be proposed or hypothetical')
+    parent = assessment_metadata(engine, sid, payload.get('from_branch', 'base')) if g.workspace else None
+    view = CRSAssistant(engine, index=get_index()).fork(sid, payload.get('name'), payload.get('from_branch', 'base'))
+    save_assessment(engine, view, scope, ((parent['name'] if parent else 'Assessment')[:60] + ' (' + scope + ')'))
+    return jsonify(view), 201
 
 
 @app.get('/api/crs/scenarios/<sid>/history')

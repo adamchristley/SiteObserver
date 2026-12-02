@@ -137,13 +137,8 @@ function newCase(scope = 'actual') {
   return { id: crypto.randomUUID(), sid: null, branch: 'base', scope, name: 'Untitled assessment', turns: [] };
 }
 function rememberCases() {
-  // Only opaque server identifiers and scope, never report text or decisions.
-  // This is a tab-local index; durable conversation history remains in the backend.
-  try {
-    sessionStorage.setItem(HISTORY_KEY, JSON.stringify({
-      active: state.active?.id, cases: state.cases.filter(c => c.sid).map(({id,sid,branch,scope})=>({id,sid,branch,scope}))
-    }));
-  } catch {}
+  // Only remember the selected ID in this tab. The directory itself is server-side.
+  try { sessionStorage.setItem(HISTORY_KEY, state.active?.sid ? state.active.sid+'|'+state.active.branch : ''); } catch {}
 }
 function renderSidebar() {
   const current = $('#current-assessment'), history = $('#assessment-history');
@@ -294,24 +289,18 @@ async function selectCase(c) {
   finally { setBusy(false); }
 }
 async function restoreCases() {
-  let saved={};
-  try { saved=JSON.parse(sessionStorage.getItem(HISTORY_KEY)||'{}'); } catch {}
-  state.cases=(Array.isArray(saved.cases)?saved.cases:[]).filter(c=>c&&typeof c.id==='string'&&typeof c.sid==='string'&&typeof c.branch==='string'&&SCOPES.includes(c.scope)).map((c,i)=>({...c,name:'Assessment '+(i+1),turns:[]}));
-  state.active=null;
-  const c=state.cases.find(x=>x.id===saved.active)||state.cases[0];
-  startNew();
-  if (c) {
-    await selectCase(c);
-    if (state.active===c && c.turns.length) c.name=c.turns[0].user_text.slice(0,55);
-    // Hydrate labels from authenticated, persisted conversations, not browser storage.
-    const generation=state.generation;
-    await Promise.all(state.cases.filter(x=>x.sid&&x!==c).map(async x=>{
-      try { const turns=await api('/api/crs/assistant/'+encodeURIComponent(x.sid)+'/history?branch='+encodeURIComponent(x.branch));
-        if (generation===state.generation && turns.length) x.name=turns[0].user_text.slice(0,55);
-      } catch {}
-    }));
-    if (generation===state.generation) renderSidebar();
-  }
+  let selected='';
+  try { selected=sessionStorage.getItem(HISTORY_KEY)||''; } catch {}
+  state.active=null; state.cases=[];
+  startNew(); setBusy(true);
+  try {
+    const rows=await api('/api/crs/web/assessments');
+    state.cases=rows.map(c=>({id:crypto.randomUUID(),sid:c.scenario_id,branch:c.branch,scope:c.scope,name:c.name,turns:[]}));
+    const c=state.cases.find(x=>x.sid+'|'+x.branch===selected)||state.cases[0];
+    if (c) { setBusy(false); await selectCase(c); }
+    else { setBusy(false); startNew(); }
+  } catch(err) { alertError(err.message); }
+  finally { setBusy(false); }
 }
 $('#reset-scenario').addEventListener('click',()=>startNew());
 $('#settings').addEventListener('click',()=>$('#research').showModal());
@@ -327,7 +316,7 @@ $('#scope').addEventListener('change',async event=>{
   setBusy(true); alertError('');
   try {
     const name=scope+'-'+crypto.randomUUID().replaceAll('-','').slice(0,20);
-    const view=await api('/api/crs/scenarios/'+encodeURIComponent(parent.sid)+'/branches','POST',{name,from_branch:parent.branch});
+    const view=await api('/api/crs/scenarios/'+encodeURIComponent(parent.sid)+'/branches','POST',{name,from_branch:parent.branch,scope});
     const c=newCase(scope); c.sid=view.scenario_id; c.branch=view.branch; c.name=parent.name.slice(0,55)+' ('+scope+')';
     state.cases.unshift(c); state.active=c; state.scenario=view; state.branch=c.branch;
     resetDetails(); renderScenario(view); renderConversation(); await refreshDetails(); rememberCases(); $('#message').value='';
@@ -448,7 +437,12 @@ $('#message-form').addEventListener('submit',async event=>{
   const c=state.active;
   setBusy(true); alertError('');
   try {
-    const result=await api('/api/crs/assistant','POST',{text,scenario_id:c.sid||undefined,expected_version:state.scenario?.version,branch:c.branch});
+    if (!c.sid) {
+      const view=await api('/api/crs/web/assessments','POST',{scope:c.scope,name:text.slice(0,55)});
+      c.sid=view.scenario_id; c.branch=view.branch; c.name=text.slice(0,55);
+      state.scenario=view; state.branch=c.branch; rememberCases(); renderSidebar();
+    }
+    const result=await api('/api/crs/assistant','POST',{text,scenario_id:c.sid,expected_version:state.scenario?.version,branch:c.branch});
     if (!STATUS_CLASSES[result.status] || typeof result.answer!=='string') throw new Error('Unexpected assessment response.');
     c.turns.push({user_text:text,result});
     if (c.name==='Untitled assessment') c.name=text.slice(0,55);

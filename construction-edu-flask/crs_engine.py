@@ -302,6 +302,12 @@ CREATE TABLE IF NOT EXISTS branches (
     fork_version INTEGER, state_json TEXT NOT NULL, version INTEGER NOT NULL,
     PRIMARY KEY (scenario_id, branch)
 );
+CREATE TABLE IF NOT EXISTS crs_workspace_assessments (
+    workspace_key TEXT NOT NULL, scenario_id TEXT NOT NULL, branch TEXT NOT NULL,
+    scope TEXT NOT NULL, name TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_key, scenario_id, branch)
+);
+CREATE INDEX IF NOT EXISTS ix_workspace_updated ON crs_workspace_assessments(workspace_key, updated_at);
 CREATE TABLE IF NOT EXISTS task_findings (
     scenario_id TEXT NOT NULL, branch TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
     PRIMARY KEY (scenario_id, branch, name)
