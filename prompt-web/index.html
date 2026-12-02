@@ -3,75 +3,85 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c1520">
-  <meta name="description" content="SiteObserver CRS-RAG construction safety research workspace">
-  <title>SiteObserver | CRS-RAG Research</title>
+  <meta name="theme-color" content="#414345">
+  <meta name="description" content="CRS-RAG construction safety assessment research workspace">
+  <title>CRS-RAG | Construction Safety Assessment</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
 <header class="masthead">
-  <a class="logo" href="/" aria-label="SiteObserver home"><span class="logo-mark">S.</span>
-    <span>SiteObserver<small>CONSTRUCTION SAFETY RESEARCH</small></span></a>
-  <div class="mast-actions"><span class="pill">29 CFR PART 1926</span>
-    <span id="connection" class="connection">Connecting...</span>
-    <button type="button" id="logout" class="ghost" hidden>Sign out</button></div>
+  <div class="brand">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 30h34v6H7zM11 30v-6a13 13 0 0 1 9-12V8h8v4a13 13 0 0 1 9 12v6M20 12v12M28 12v12" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>
+    <div><strong>CRS-RAG</strong><small>Construction Safety Assessment</small></div>
+  </div>
+  <div class="header-actions"><span id="connection">Connecting...</span>
+    <button id="settings" class="icon-button" type="button" aria-label="Research details" title="Research details" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m10 3-.7 2.5-2 .9L5 5.7 3 9l1.8 1.8v2.4L3 15l2 3.3 2.3-.7 2 .9L10 21h4l.7-2.5 2-.9 2.3.7 2-3.3-1.8-1.8v-2.4L21 9l-2-3.3-2.3.7-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button id="logout" type="button" class="header-button" hidden>Sign out</button>
+  </div>
 </header>
-<div class="notice" role="note">Experimental decision-support research only. This system cannot authorize construction activities or certify OSHA compliance. Qualified professionals must verify all findings.</div>
+<div class="notice" role="note">Research decision support only. Not a work authorization. Qualified personnel must verify findings.</div>
 <main>
   <section id="login-screen" class="login-layout" hidden>
-    <div class="login-copy"><span class="eyebrow">RESEARCH PREVIEW</span><h1>Understand the scenario.<br><em>Track what changes.</em></h1>
-      <p>Explore OSHA source passages, versioned site conditions, dependencies, and selective safety reassessment with a secure research workspace.</p>
-      <div class="feature-row"><span>01 · OSHA DOCUMENT RETRIEVAL</span><span>02 · VERSIONED SCENARIOS</span><span>03 · DEPENDENCY GRAPH</span></div>
-    </div>
+    <div><h1>Construction safety assessment</h1><p class="muted">Sign in to explore multi-turn safety assessments, official OSHA evidence and decision dependency tracking.</p></div>
     <form id="login-form" class="panel login-panel">
-      <span class="eyebrow">SECURE ACCESS</span><h2>Research sign in</h2>
-      <p>Enter the research workspace password. Authentication is managed server-side; credentials are never stored in the browser.</p>
-      <label for="password">Workspace password</label>
+      <h2>Research sign in</h2><label for="password">Workspace password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
       <button type="submit" class="primary">Sign in</button>
-      <div id="login-error" class="form-error" role="alert"></div>
+      <p id="login-error" class="form-error" role="alert"></p>
     </form>
   </section>
-
-  <section id="workspace" class="workspace-shell" hidden>
-    <div class="page-intro"><h1>Conversational safety assessment</h1>
-      <button id="reset-scenario" class="secondary">New scenario</button></div>
-    <div class="assessment-layout">
-      <section class="panel chat-panel"><h2>Site conversation</h2>
-        <div class="branch-controls"><label for="branch-select">Scenario</label>
-          <select id="branch-select"><option value="base">Base facts</option></select>
-          <input id="branch-name" placeholder="Hypothetical branch name" aria-label="Hypothetical branch name">
-          <button id="create-branch" class="secondary">Fork</button></div>
-        <div id="messages" class="messages" aria-live="polite"><div class="empty-chat"><h3>Describe the work and known site conditions.</h3></div></div>
-        <form id="message-form" class="composer">
-          <label for="message">Site report, correction or question</label>
-          <textarea id="message" maxlength="2000" rows="4" required></textarea>
-          <div class="composer-bottom"><span id="message-count">0 / 2000</span><button id="send" class="primary">Analyze scenario</button></div>
-        </form>
-      </section>
-      <section class="panel" id="brief"><h2>Task Safety Decision Brief</h2>
-        <h3 id="current-status" aria-live="polite">Awaiting a site report</h3>
-        <p id="scope-note">Approved applies only to the defined research task. Official work authorization rests with authorized site personnel.</p>
-        <div id="current-decisions"></div><div id="change-summary"></div>
-        <h3>Required actions</h3><ul id="actions"></ul>
-        <h3>Supporting OSHA paragraphs</h3><div id="evidence"></div>
-        <button type="button" id="print-brief" disabled class="secondary">Generate brief</button>
-      </section>
-    </div>
-    <details id="developer" class="panel"><summary>Developer Mode</summary>
-      <div class="status-tiles"><div><strong id="corpus-state"></strong></div><div><strong id="model-state"></strong></div></div>
-      <p id="corpus-detail"></p><p><code id="scenario-id"></code> <span id="version"></span></p>
-      <p id="conversation-state"></p><pre id="raw-response"></pre>
-      <h3>Predefined rule diagnostics</h3><div id="decisions"></div>
-      <h3>Dependency graph</h3><div id="graph"></div><h3>State history</h3><div id="history"></div>
-      <form id="source-browser-form"><label for="subpart-filter">Subpart</label><select id="subpart-filter"></select>
-        <label for="source-browser-q">Search regulations</label><input id="source-browser-q" required>
-        <button class="secondary">Search</button></form><div id="browser-results"></div>
-    </details>
-    <p id="app-error" class="app-error" role="alert" aria-live="polite"></p>
+  <section id="workspace" class="workspace" hidden>
+    <aside class="panel sidebar" aria-label="Assessments">
+      <button id="reset-scenario" class="primary" type="button">+ New assessment</button>
+      <h2>Current assessment</h2><div id="current-assessment"></div>
+      <hr><h2>History</h2><div id="assessment-history"></div>
+      <div class="sidebottom"><label for="scope">Scenario type</label>
+        <select id="scope"><option value="actual">Actual</option><option value="proposed">Proposed</option><option value="hypothetical">Hypothetical</option></select>
+        <p class="muted scope-help">Proposed and hypothetical updates remain separate from actual conditions.</p>
+      </div>
+    </aside>
+    <section class="panel conversation" aria-label="Safety assessment">
+      <div class="sectionhead"><h1>Safety assessment</h1><p>Describe a task, ask a question, or report a change.</p></div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="message-form" class="composer">
+        <label class="sr-only" for="message">Add information or ask a question</label>
+        <div class="compose"><textarea id="message" maxlength="2000" rows="3" placeholder="Add information or ask a question..." required></textarea>
+          <button id="send" class="primary send" type="submit" aria-label="Analyze assessment" title="Analyze assessment">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-8-7 18-3-8-8-2zM11 13l10-10"/></svg>
+          </button>
+        </div>
+        <p id="app-error" class="form-error" role="alert"></p>
+      </form>
+    </section>
+    <aside class="panel tracker" aria-label="Safety decision tracker">
+      <h2>Safety Decision Tracker</h2><p class="muted tracker-label">Current overall status</p>
+      <div id="current-status" class="overall neutral" aria-live="polite">Not assessed</div>
+      <p id="status-warning" class="muted" hidden></p>
+      <h3>Individual Decisions</h3><div id="current-decisions"></div>
+      <h3>Decision Updates</h3><div id="change-summary"></div>
+    </aside>
   </section>
 </main>
-<footer><span>SITEOBSERVER · CRS-RAG RESEARCH</span><span>OFFICIAL OSHA CITATIONS · VERSIONED STATE · HUMAN REVIEW REQUIRED</span></footer>
+<dialog id="research" aria-labelledby="research-title">
+  <form method="dialog"><button class="close" aria-label="Close research details">×</button></form>
+  <h2 id="research-title">Research details</h2>
+  <p class="muted">Technical diagnostics are separate from the assessment workflow.</p>
+  <div class="status-tiles"><div><strong id="corpus-state"></strong></div><div><strong id="model-state"></strong></div></div>
+  <p id="corpus-detail" class="muted"></p><p><code id="scenario-id"></code> <span id="version"></span></p>
+  <p id="conversation-state" class="muted"></p>
+  <details><summary>Raw assessment response</summary><pre id="raw-response"></pre></details>
+  <details><summary>Predefined rule diagnostics</summary><div id="decisions"></div></details>
+  <details><summary>Dependency graph</summary><div id="graph"></div></details>
+  <details><summary>State history</summary><div id="history"></div></details>
+  <details><summary>Supporting source passages</summary><div id="evidence"></div></details>
+  <details><summary>OSHA source explorer</summary>
+    <form id="source-browser-form"><label for="subpart-filter">Subpart</label><select id="subpart-filter"></select>
+      <label for="source-browser-q">Search regulations</label><input id="source-browser-q" required><button class="primary">Search</button></form>
+    <div id="browser-results"></div>
+  </details>
+</dialog>
 </body>
 </html>
