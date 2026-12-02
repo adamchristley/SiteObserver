@@ -7,6 +7,7 @@ on:
       - "prompt-web/**"
       - ".github/workflows/publish-construction-edu.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - "construction-edu-flask/**"
