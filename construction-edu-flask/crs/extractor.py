@@ -10,7 +10,9 @@ from crs_engine import CRSInputError, validate_changes
 
 # Longer alternatives first where overlapping terms occur.
 UNIT = r'(?:feet|foot|ft\.?|inches|inch|in\.)'
-NUM = r'(?P<number>\d+(?:\.\d+)?)'
+WORD_NUMBERS = {word: n for n, word in enumerate(
+    'zero one two three four five six seven eight nine ten eleven twelve'.split())}
+NUM = r'(?P<number>\d+(?:\.\d+)?|' + '|'.join(WORD_NUMBERS) + r')'
 _DEPTH_PATTERNS = [
     re.compile(rf'\b{NUM}\s*[- ]?\s*(?P<unit>{UNIT})\s*[- ]?\s*(?:deep\b|in\s+depth\b|trench\b|excavation\b|ditch\b)', re.I),
     re.compile(rf'\b(?:trench|excavation|ditch|depth)\b\s*(?:(?:is|was|now|only|about|approximately|around|at|of|to|has|a|changed|decreased|increased|measures|the|depth)\s+){{0,6}}{NUM}\s*[- ]?\s*(?P<unit>{UNIT})\b', re.I),
@@ -22,7 +24,8 @@ _SPOIL_PATTERNS = [
 
 
 def _feet(match):
-    value = float(match.group('number'))
+    number = match.group('number').lower()
+    value = float(WORD_NUMBERS[number]) if number in WORD_NUMBERS else float(number)
     if match.group('unit').lower().startswith('in'):
         value /= 12
     return value

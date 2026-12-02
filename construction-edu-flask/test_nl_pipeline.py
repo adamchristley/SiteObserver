@@ -130,3 +130,17 @@ def test_nl_flask_routes_auth_and_version_check(tmp_path, monkeypatch):
     assert updated.json['scenario']['version'] == 2
     assert len(updated.json['scenario']['reassessed_decisions']) == 3
     assert client.get(f'/api/crs/scenarios/{sid}', headers=hdr).json['conditions']['depth_ft'] == 4
+
+
+@pytest.mark.parametrize("report,depth", [
+    ("Workers are inside a six-foot trench without a protective system. Soil is not stable rock.", 6),
+    ("The trench is now four feet deep.", 4),
+    ("The excavation is TWELVE inches deep.", 1),
+])
+def test_explicit_written_number_depth(report, depth):
+    assert extract_conditions(report)['conditions']['depth_ft'] == depth
+
+
+def test_written_number_conflict_not_silently_overwritten():
+    with pytest.raises(CRSInputError, match='Conflicting'):
+        extract_conditions('The trench is six feet deep, but the excavation is 4 feet deep.')
