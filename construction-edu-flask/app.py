@@ -169,7 +169,8 @@ def crs_protected(route):
                 payload = payload if isinstance(payload, dict) else {}
                 sid = kwargs.get('sid') or payload.get('scenario_id')
                 branch = (payload.get('from_branch', 'base') if route.__name__ == 'new_branch'
-                          else payload.get('branch', request.args.get('branch', 'base')))
+                          else request.args.get('branch', 'base') if request.method == 'GET'
+                          else payload.get('branch', 'base'))
                 if sid and (not isinstance(sid, str) or not isinstance(branch, str)
                             or not owns_branch(engine, sid, branch)):
                     return jsonify({'error': 'Assessment not found in this workspace'}), 404

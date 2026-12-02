@@ -247,7 +247,7 @@ function renderConversation() {
   $('#messages').replaceChildren();
   if (!c?.turns.length) {
     const empty=D('div','empty-chat');
-    empty.append(D('h3','','Start with a site description'),D('p','',c?.branch!=='base'?'This branch has inherited site facts. Submit a report to assess its own conditions.':'Describe the work and known site conditions. You can correct or update them in later messages.'));
+    empty.append(D('h3','','Start with a site description'),D('p','',c?.branch!=='base'?'This scenario is isolated from actual conditions. Submit a report to assess its own conditions.':'Describe the work and known site conditions. You can correct or update them in later messages.'));
     $('#messages').append(empty);
   }
   for (const turn of c?.turns || []) {

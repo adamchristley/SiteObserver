@@ -270,5 +270,6 @@ def test_workspace_directory_persists_and_isolates_branches(tmp_path, monkeypatc
     proposed_sid = proposed.json["scenario_id"]
     assert second.get("/api/crs/scenarios/"+proposed_sid, base_url=url).status_code == 404
     assert second.get("/api/crs/scenarios/"+proposed_sid+"?branch="+proposed.json["branch"], base_url=url).status_code == 200
+    assert second.get("/api/crs/scenarios/"+proposed_sid+"?branch=base", json={"branch": proposed.json["branch"]}, base_url=url).status_code == 404
     assert first.get("/api/crs/scenarios/"+proposed_sid+"?branch="+proposed.json["branch"], base_url=url).status_code == 404
     assert first.get("/api/crs/scenarios/"+sid, headers={"Authorization": "Bearer test-admin"}, base_url=url).status_code == 200
