@@ -3,111 +3,85 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c1520">
-  <meta name="description" content="SiteObserver CRS-RAG construction safety research workspace">
-  <title>SiteObserver | CRS-RAG Research</title>
+  <meta name="theme-color" content="#414345">
+  <meta name="description" content="CRS-RAG construction safety assessment research workspace">
+  <title>CRS-RAG | Construction Safety Assessment</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
 <header class="masthead">
-  <a class="logo" href="/" aria-label="SiteObserver home"><span class="logo-mark">S.</span>
-    <span>SiteObserver<small>CONSTRUCTION SAFETY RESEARCH</small></span></a>
-  <div class="mast-actions"><span class="pill">29 CFR PART 1926</span>
-    <span id="connection" class="connection">Connecting...</span>
-    <button type="button" id="logout" class="ghost" hidden>Sign out</button></div>
+  <div class="brand">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 30h34v6H7zM11 30v-6a13 13 0 0 1 9-12V8h8v4a13 13 0 0 1 9 12v6M20 12v12M28 12v12" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>
+    <div><strong>CRS-RAG</strong><small>Construction Safety Assessment</small></div>
+  </div>
+  <div class="header-actions"><span id="connection">Connecting...</span>
+    <button id="settings" class="icon-button" type="button" aria-label="Research details" title="Research details" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m10 3-.7 2.5-2 .9L5 5.7 3 9l1.8 1.8v2.4L3 15l2 3.3 2.3-.7 2 .9L10 21h4l.7-2.5 2-.9 2.3.7 2-3.3-1.8-1.8v-2.4L21 9l-2-3.3-2.3.7-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button id="logout" type="button" class="header-button" hidden>Sign out</button>
+  </div>
 </header>
-<div class="notice" role="note">Experimental decision-support research only. This system cannot authorize construction activities or certify OSHA compliance. Qualified professionals must verify all findings.</div>
+<div class="notice" role="note">Research decision support only. Not a work authorization. Qualified personnel must verify findings.</div>
 <main>
   <section id="login-screen" class="login-layout" hidden>
-    <div class="login-copy"><span class="eyebrow">RESEARCH PREVIEW</span><h1>Understand the scenario.<br><em>Track what changes.</em></h1>
-      <p>Explore OSHA source passages, versioned site conditions, dependencies, and selective safety reassessment with a secure research workspace.</p>
-      <div class="feature-row"><span>01 · OSHA DOCUMENT RETRIEVAL</span><span>02 · VERSIONED SCENARIOS</span><span>03 · DEPENDENCY GRAPH</span></div>
-    </div>
+    <div><h1>Construction safety assessment</h1><p class="muted">Sign in to explore multi-turn safety assessments, official OSHA evidence and decision dependency tracking.</p></div>
     <form id="login-form" class="panel login-panel">
-      <span class="eyebrow">SECURE ACCESS</span><h2>Research sign in</h2>
-      <p>Enter the research workspace password. Authentication is managed server-side; credentials are never stored in the browser.</p>
-      <label for="password">Workspace password</label>
+      <h2>Research sign in</h2><label for="password">Workspace password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
       <button type="submit" class="primary">Sign in</button>
-      <div id="login-error" class="form-error" role="alert"></div>
+      <p id="login-error" class="form-error" role="alert"></p>
     </form>
   </section>
-
-  <section id="workspace" class="workspace-shell" hidden>
-    <div class="page-intro">
-      <div><span class="eyebrow">SITEOBSERVER / CRS-RAG</span><h1>Scenario <em>Workspace.</em></h1><p>Review a report, inspect OSHA evidence, and trace decisions as site conditions evolve.</p></div>
-      <div class="status-tiles"><div><span>DOCUMENT CORPUS</span><strong id="corpus-state">Checking</strong></div><div><span>ANALYSIS ENGINE</span><strong id="model-state">Checking</strong></div></div>
-    </div>
-    <div class="workspace-grid">
-      <aside class="panel sidebar">
-        <div class="section-title"><span class="eyebrow">01 / CASE MANAGEMENT</span><h2>Active scenario</h2></div>
-        <div class="scenario-card"><small>SCENARIO ID</small><code id="scenario-id">New scenario</code><small>CURRENT VERSION</small><strong id="version">No state yet</strong></div>
-        <button id="reset-scenario" type="button" class="secondary full">Start new scenario</button>
-        <div class="divider"></div>
-        <label for="branch-select">Scenario branch</label>
-        <select id="branch-select"><option value="base">Base facts</option></select>
-        <div class="new-branch"><input id="branch-name" maxlength="40" placeholder="e.g. what_if" aria-label="New branch name"><button type="button" id="create-branch" class="secondary">Fork</button></div>
-        <p class="help">Hypothetical updates belong on a separate branch. The base record remains unchanged.</p>
-        <div class="divider"></div>
-        <div class="section-title"><span class="eyebrow">02 / DOCUMENT SOURCES</span><h2>OSHA research corpus</h2></div>
-        <p class="help" id="corpus-detail">Loading retrieval status...</p>
-        <a class="external" href="https://www.osha.gov/laws-regs/regulations/standardnumber/1926" target="_blank" rel="noopener noreferrer">Official OSHA Part 1926</a>
-        <div class="divider"></div>
-        <div class="section-title"><span class="eyebrow">SOURCE LIBRARY</span><h2>Browse regulations</h2></div>
-        <form id="source-browser-form">
-          <label for="subpart-filter">Regulatory subpart</label>
-          <select id="subpart-filter"><option value="">All Part 1926</option></select>
-          <label for="source-browser-q" style="margin-top:12px">Search OSHA provisions</label>
-          <input type="search" id="source-browser-q" maxlength="4000"
-                 placeholder="Fall protection, scaffolds, electrical..." required>
-          <button class="secondary full" type="submit" style="margin-top:10px">Search source text</button>
-        </form>
-        <p class="help">Document search is independent of AI assessments. Source matches are not compliance determinations.</p>
-      </aside>
-
-      <div class="center-column">
-        <section class="panel chat-panel">
-          <div class="section-title spread"><div><span class="eyebrow">03 / CONVERSATION</span><h2>Scenario analysis</h2></div><span id="conversation-state" class="quiet">Ready to begin</span></div>
-          <div id="messages" class="messages" aria-live="polite">
-            <div class="empty-chat"><span class="sparkle">✳</span><h3>Start with a site description.</h3><p>Example: Workers are on a 12-foot scaffold without a guardrail. What Part 1926 standards should be reviewed?</p></div>
-          </div>
-          <form id="message-form" class="composer">
-            <label for="message">REPORT, CORRECTION OR QUESTION</label>
-            <textarea id="message" maxlength="2000" rows="4" placeholder="Describe a construction activity, hazard, question, or factual correction..." required></textarea>
-            <div class="composer-bottom"><span id="message-count">0 / 2000</span><button id="send" type="submit" class="primary">Analyze scenario</button></div>
-          </form>
-        </section>
-        <section class="panel">
-          <div class="section-title"><span class="eyebrow">04 / SOURCE EVIDENCE</span><h2>Retrieved OSHA passages</h2></div>
-          <div id="evidence" class="evidence-list"><p class="muted">Source-linked passages will appear after an analysis.</p></div>
-        </section>
-        <section class="panel">
-          <div class="section-title"><span class="eyebrow">REGULATORY EXPLORER</span><h2>Independent document search</h2></div>
-          <div id="browser-results" class="evidence-list"><p class="muted">Select a subpart and search the full Part 1926 text.</p></div>
-        </section>
+  <section id="workspace" class="workspace" hidden>
+    <aside class="panel sidebar" aria-label="Assessments">
+      <button id="reset-scenario" class="primary" type="button">+ New assessment</button>
+      <h2>Current assessment</h2><div id="current-assessment"></div>
+      <hr><h2>History</h2><div id="assessment-history"></div>
+      <div class="sidebottom"><label for="scope">Scenario type</label>
+        <select id="scope"><option value="actual">Actual</option><option value="proposed">Proposed</option><option value="hypothetical">Hypothetical</option></select>
+        <p class="muted scope-help">Proposed and hypothetical updates remain separate from actual conditions.</p>
       </div>
-
-      <aside class="right-column">
-        <section class="panel">
-          <div class="section-title"><span class="eyebrow">05 / ASSESSMENT</span><h2>Excavation rule checks</h2></div>
-          <p class="help">These six predefined checks apply only to excavation-related facts. Other construction hazards generate review-only candidate decisions.</p>
-          <div id="decisions" class="decision-list"><p class="muted">No scenario assessed yet.</p></div>
-        </section>
-        <section class="panel">
-          <div class="section-title"><span class="eyebrow">06 / DEPENDENCIES</span><h2>Decision graph</h2></div>
-          <p class="help">Fixed rule edges are distinguished from proposals awaiting review.</p>
-          <div id="graph" class="graph-list"><p class="muted">Start a scenario to view dependencies.</p></div>
-        </section>
-        <section class="panel">
-          <div class="section-title"><span class="eyebrow">07 / VERSION HISTORY</span><h2>Changes over time</h2></div>
-          <div id="history" class="history-list"><p class="muted">No changes recorded yet.</p></div>
-        </section>
-      </aside>
-    </div>
-    <p id="app-error" class="app-error" role="alert" aria-live="polite"></p>
+    </aside>
+    <section class="panel conversation" aria-label="Safety assessment">
+      <div class="sectionhead"><h1>Safety assessment</h1><p>Describe a task, ask a question, or report a change.</p></div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="message-form" class="composer">
+        <label class="sr-only" for="message">Add information or ask a question</label>
+        <div class="compose"><textarea id="message" maxlength="2000" rows="3" placeholder="Add information or ask a question..." required></textarea>
+          <button id="send" class="primary send" type="submit" aria-label="Analyze assessment" title="Analyze assessment">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-8-7 18-3-8-8-2zM11 13l10-10"/></svg>
+          </button>
+        </div>
+        <p id="app-error" class="form-error" role="alert"></p>
+      </form>
+    </section>
+    <aside class="panel tracker" aria-label="Safety decision tracker">
+      <h2>Safety Decision Tracker</h2><p class="muted tracker-label">Current overall status</p>
+      <div id="current-status" class="overall neutral" aria-live="polite">Not assessed</div>
+      <p id="status-warning" class="muted" hidden></p>
+      <h3>Individual Decisions</h3><div id="current-decisions"></div>
+      <h3>Decision Updates</h3><div id="change-summary"></div>
+    </aside>
   </section>
 </main>
-<footer><span>SITEOBSERVER · CRS-RAG RESEARCH</span><span>OFFICIAL OSHA CITATIONS · VERSIONED STATE · HUMAN REVIEW REQUIRED</span></footer>
+<dialog id="research" aria-labelledby="research-title">
+  <form method="dialog"><button class="close" aria-label="Close research details">×</button></form>
+  <h2 id="research-title">Research details</h2>
+  <p class="muted">Technical diagnostics are separate from the assessment workflow.</p>
+  <div class="status-tiles"><div><strong id="corpus-state"></strong></div><div><strong id="model-state"></strong></div></div>
+  <p id="corpus-detail" class="muted"></p><p><code id="scenario-id"></code> <span id="version"></span></p>
+  <p id="conversation-state" class="muted"></p>
+  <details><summary>Raw assessment response</summary><pre id="raw-response"></pre></details>
+  <details><summary>Predefined rule diagnostics</summary><div id="decisions"></div></details>
+  <details><summary>Dependency graph</summary><div id="graph"></div></details>
+  <details><summary>State history</summary><div id="history"></div></details>
+  <details><summary>Supporting source passages</summary><div id="evidence"></div></details>
+  <details><summary>OSHA source explorer</summary>
+    <form id="source-browser-form"><label for="subpart-filter">Subpart</label><select id="subpart-filter"></select>
+      <label for="source-browser-q">Search regulations</label><input id="source-browser-q" required><button class="primary">Search</button></form>
+    <div id="browser-results"></div>
+  </details>
+</dialog>
 </body>
 </html>

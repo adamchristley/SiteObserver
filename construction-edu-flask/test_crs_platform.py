@@ -122,7 +122,8 @@ def test_bad_model_fields_and_fake_citations_do_not_get_persisted(tmp_path):
 
     assistant = CRSAssistant(engine, index=index, infer=malicious_llm)
     response = assistant.analyze("6 foot trench")
-    assert response["status"] == "Requires Expert Review"
+    assert response["status"] == "Insufficient Information"
+    assert "Requires Expert Review" in response["warnings"]
     assert "confirmed_safe" not in response["scenario"]["conditions"]
     assert not response["model_citations"]
     assert response["citation_attribution"] == "retrieval_only"
@@ -201,7 +202,7 @@ def test_model_normalized_citation_and_unknown_citation_rejected(tmp_path):
                 "citations": ["29 CFR § 1926.652(a)(1)", "29 CFR 1926.999(z)"]}
     result = CRSAssistant(engine, index=index, infer=cites).analyze(
         "Trench cave-in protective system depth six feet")
-    assert result["citation_attribution"] == "model_supported"
+    assert result["citation_attribution"] == "model_attributed"
     assert result["model_citations"] == ["1926.652(a)(1)"]
     assert "1926.999(z)" not in result["citations"]
 
@@ -227,3 +228,48 @@ def test_conflicted_model_depth_does_not_overwrite_factual_base(tmp_path):
     assert changed["scenario"]["version"] == 1
     assert changed["scenario"]["conditions"]["depth_ft"] == 6
     assert changed["conflicts"]
+
+def test_workspace_directory_persists_and_isolates_branches(tmp_path, monkeypatch):
+    from app import app
+    monkeypatch.setenv("CRS_WEB_PASSWORD", "example-test-password")
+    monkeypatch.setenv("CRS_DB_PATH", str(tmp_path / "workspaces.sqlite3"))
+    monkeypatch.delenv("CRS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("CRS_REQUIRE_DURABLE_DB", raising=False)
+    monkeypatch.setenv("CRS_API_KEY", "test-admin")
+    monkeypatch.setattr(app, "secret_key", "test-secret")
+    url = "https://localhost"
+    path = "/api/crs/web/assessments"
+    first, second = app.test_client(), app.test_client()
+
+    def login(client):
+        r = client.post("/api/crs/web/login", json={"password": "example-test-password"}, base_url=url)
+        assert r.status_code == 200
+        return {"X-CSRF-Token": r.json["csrf_token"]}
+
+    h1, h2 = login(first), login(second)
+    assert first.post(path, json={"scope": "actual", "name": "Case A"}, base_url=url).status_code == 403
+    created = first.post(path, json={"scope": "actual", "name": "Case A"}, headers=h1, base_url=url)
+    assert created.status_code == 201
+    sid = created.json["scenario_id"]
+    assert created.json["conditions"] == {}
+    assert first.get(path, base_url=url).json[0]["scenario_id"] == sid
+    assert second.get(path, base_url=url).json == []
+    assert second.get("/api/crs/scenarios/"+sid, base_url=url).status_code == 404
+    assert second.post("/api/crs/assistant", json={"scenario_id": sid, "text": "test", "expected_version": 1}, headers=h2, base_url=url).status_code == 404
+    assert second.post("/api/crs/scenarios/"+sid+"/branches", json={"name": "stolen"}, headers=h2, base_url=url).status_code == 404
+    branch = first.post("/api/crs/scenarios/"+sid+"/branches", json={"name": "what-if", "scope": "hypothetical"}, headers=h1, base_url=url)
+    assert branch.status_code == 201
+    assert first.get(path, base_url=url).json[0]["scope"] == "hypothetical"
+    assert first.post("/api/crs/web/logout", json={}, headers=h1, base_url=url).status_code == 200
+    assert first.get(path, base_url=url).status_code == 403
+    login(first)
+    assert len(first.get(path, base_url=url).json) == 2
+    proposed = second.post(path, json={"scope": "proposed", "name": "Plan"}, headers=h2, base_url=url)
+    assert proposed.status_code == 201
+    assert proposed.json["branch"].startswith("proposed-")
+    proposed_sid = proposed.json["scenario_id"]
+    assert second.get("/api/crs/scenarios/"+proposed_sid, base_url=url).status_code == 404
+    assert second.get("/api/crs/scenarios/"+proposed_sid+"?branch="+proposed.json["branch"], base_url=url).status_code == 200
+    assert second.get("/api/crs/scenarios/"+proposed_sid+"?branch=base", json={"branch": proposed.json["branch"]}, base_url=url).status_code == 404
+    assert first.get("/api/crs/scenarios/"+proposed_sid+"?branch="+proposed.json["branch"], base_url=url).status_code == 404
+    assert first.get("/api/crs/scenarios/"+sid, headers={"Authorization": "Bearer test-admin"}, base_url=url).status_code == 200

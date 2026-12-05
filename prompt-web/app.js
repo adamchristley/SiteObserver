@@ -1,6 +1,44 @@
 'use strict';
+const STATUS_CLASSES = Object.freeze({'Approved':'approved','Not Approved':'notapproved','Pending Verification':'pending','Insufficient Information':'insufficient'});
+const LABELS = Object.freeze({protection:'Protective system',worker_coverage:'Worker coverage',egress:'Access and egress',inspection:'Inspection',shield_movement:'Shield movement',extension_design:'Extension design',extension_egress:'Extension access and egress',task_scope:'Task scope',water_precautions:'Water precautions',spoil_controls:'Spoil controls',utility_locations:'Utility locations'});
+function decisionLabel(id) {
+  const name = String(id || 'Decision');
+  return LABELS[name] || name.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+}
+function statusClass(status) { return STATUS_CLASSES[status] || 'neutral'; }
+function decisionUpdates(result) {
+  const summary = result?.decision_summary || {};
+  const findings = new Map((result?.task_decisions || []).filter(f => f.status).map(f => [f.decision_id, f]));
+  const retired = new Set(summary.retired || []);
+  const reassessed = new Set(summary.reassessed || []);
+  // 'unchanged' includes reevaluations with the same outcome; it is NOT preservation.
+  return {
+    reassessed: [...reassessed].filter(id => !retired.has(id) && findings.has(id)).map(id => findings.get(id)),
+    preserved: [...findings.values()].filter(f => !reassessed.has(f.decision_id) && !retired.has(f.decision_id)),
+    retired: [...retired],
+    unresolved: [...findings.values()].filter(f => f.status === 'Pending Verification' || f.status === 'Insufficient Information')
+  };
+}
+function supportingPassages(result) {
+  if (result?.citation_attribution === 'rule_supported') return result.cited_osha || [];
+  if (result?.citation_attribution === 'retrieval_only') return [];
+  const quotes = new Set((result?.model_paragraph_evidence || []).map(q => q.passage_id));
+  return (result?.cited_osha || []).filter(p => quotes.has(p.id));
+}
+function officialUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && ['www.osha.gov','www.govinfo.gov','www.ecfr.gov'].includes(url.hostname)) return url.href;
+  } catch {}
+  return null;
+}
+
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {decisionUpdates, supportingPassages, statusClass, officialUrl};
+} else {
 const $ = (s) => document.querySelector(s);
-const state = { csrf: null, scenario: null, branch: 'base', loading: false };
+const state = { csrf: null, scenario: null, branch: 'base', loading: false, cases: [], active: null, generation: 0 };
 const D = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -29,8 +67,10 @@ function loggedIn(yes) {
   $('#login-screen').hidden = yes;
   $('#workspace').hidden = !yes;
   $('#logout').hidden = !yes;
-  $('#connection').textContent = yes ? 'Secure session active' : 'Sign in required';
-  if (yes) loadStatus();
+  $('#connection').textContent = yes ? 'Secure session' : 'Sign in required';
+  $('#settings').hidden = !yes;
+  if (yes) { loadStatus(); restoreCases(); }
+  else { $('#research').close(); }
 }
 async function boot() {
   try {
@@ -55,10 +95,12 @@ $('#login-form').addEventListener('submit', async (event) => {
   }
 });
 $('#logout').addEventListener('click', async () => {
-  try { await api('/api/crs/web/logout', 'POST', {}); } catch {}
-  state.csrf = null;
-  clearScenario();
-  loggedIn(false);
+  if (state.loading) return;
+  try { await api('/api/crs/web/logout', 'POST', {}); } catch (err) { alertError(err.message); return; }
+  state.csrf = null; state.generation++;
+  state.cases = []; state.active = null;
+  try { sessionStorage.removeItem(HISTORY_KEY); } catch {}
+  clearScenario(); loggedIn(false);
 });
 async function loadStatus() {
   try {
@@ -71,7 +113,7 @@ async function loadStatus() {
       (s.corpus.section_count || 'Unknown') + ' regulatory sections, ' +
       (s.corpus.subparts?.length || 'unknown') + ' subparts, and ' + s.corpus.chunks +
       ' indexed passages. Historical 2025 excerpts: ' + (s.corpus.reference_2025_chunks || 0) +
-      '. Snapshot: ' + (s.corpus.retrieved_at || 'unknown') :
+      '. Edition: ' + (s.corpus.edition || 'snapshot') + '. Indexed: ' + (s.corpus.retrieved_at || 'unknown') :
       'Official Part 1926 source-text archive is not installed. Regulatory coverage is incomplete.';
     const select = $('#subpart-filter');
     select.replaceChildren(new Option('All Part 1926 subparts', ''));
@@ -81,61 +123,206 @@ async function loadStatus() {
     }
   } catch (err) { alertError(err.message); }
 }
-function clearScenario() {
-  state.scenario = null;
-  state.branch = 'base';
-  $('#branch-select').replaceChildren(new Option('Base facts', 'base'));
-  $('#scenario-id').textContent = 'New scenario';
-  $('#version').textContent = 'No state yet';
-  $('#messages').replaceChildren();
-  const empty = D('div', 'empty-chat');
-  empty.append(D('h3', '', 'Start with a site description.'),
-               D('p', '', 'Provide known excavation facts, then submit updates to inspect what changes.'));
-  $('#messages').append(empty);
-  for (const name of ['decisions', 'evidence', 'graph', 'history']) {
-    $('#' + name).replaceChildren(D('p', 'muted', 'No scenario data yet.'));
-  }
-  $('#conversation-state').textContent = 'Ready to begin';
-  alertError('');
+const HISTORY_KEY = 'crs-rag-assessments-v2';
+const SCOPES = ['actual','proposed','hypothetical'];
+const hardhat = () => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 48 48'); svg.setAttribute('aria-hidden','true');
+  const path = document.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d','M7 30h34v6H7zM11 30v-6a13 13 0 0 1 9-12V8h8v4a13 13 0 0 1 9 12v6M20 12v12M28 12v12');
+  path.setAttribute('fill','none'); path.setAttribute('stroke','currentColor'); path.setAttribute('stroke-width','3');
+  svg.append(path); return svg;
+};
+function newCase(scope = 'actual') {
+  return { id: crypto.randomUUID(), sid: null, branch: 'base', scope, name: 'Untitled assessment', turns: [] };
 }
-$('#reset-scenario').addEventListener('click', clearScenario);
-$('#branch-select').addEventListener('change', async (event) => {
-  state.branch = event.target.value;
-  if (state.scenario) {
-    try {
-      const view = await api('/api/crs/scenarios/' + state.scenario.scenario_id + '?branch=' + encodeURIComponent(state.branch));
-      state.scenario = view;
-      renderScenario(view);
-      await refreshDetails();
-    } catch (err) { alertError(err.message); }
+function rememberCases() {
+  // Only remember the selected ID in this tab. The directory itself is server-side.
+  try { sessionStorage.setItem(HISTORY_KEY, state.active?.sid ? state.active.sid+'|'+state.active.branch : ''); } catch {}
+}
+function renderSidebar() {
+  const current = $('#current-assessment'), history = $('#assessment-history');
+  current.replaceChildren(); history.replaceChildren();
+  if (!state.active) return;
+  const label = D('div','history-item active',state.active.name);
+  current.append(label);
+  for (const c of state.cases.filter(c => c !== state.active && (c.sid || c.turns.length))) {
+    const button = D('button','history-item',c.name);
+    button.type='button'; button.disabled=state.loading;
+    if (c.scope !== 'actual') button.append(D('small','',c.scope));
+    button.addEventListener('click',()=>selectCase(c));
+    history.append(button);
   }
-});
-$('#create-branch').addEventListener('click', async () => {
-  if (!state.scenario) return alertError('Create a scenario before forking it.');
-  const name = $('#branch-name').value.trim();
-  if (!/^[a-zA-Z0-9_-]{1,40}$/.test(name) || name === 'base') return alertError('Choose a branch name of 1 to 40 letters, digits, dashes or underscores.');
-  try {
-    const view = await api('/api/crs/scenarios/' + state.scenario.scenario_id + '/branches', 'POST',
-      { name, from_branch: state.branch });
-    $('#branch-select').add(new Option(name, name));
-    $('#branch-select').value = name;
-    $('#branch-name').value = '';
-    state.branch = name;
-    state.scenario = view;
-    renderScenario(view);
-    await refreshDetails();
-    alertError('');
-  } catch (err) { alertError(err.message); }
-});
-function appendMessage(kind, label, body, status) {
+  if (!history.children.length) history.append(D('p','muted','No previous assessments.'));
+  $('#scope').value=state.active.scope;
+}
+function setBusy(value) {
+  state.loading=value;
+  for (const id of ['send','reset-scenario','scope','logout']) $('#'+id).disabled=value;
+  $('#send').setAttribute('aria-label',value?'Analyzing assessment':'Analyze assessment');
+  $('#send').setAttribute('aria-busy',String(value));
+  renderSidebar();
+}
+function renderAssessment(result) {
+  const status=result?.status, overall=$('#current-status');
+  overall.className='overall '+statusClass(status);
+  overall.replaceChildren();
+  if (status && STATUS_CLASSES[status]) {
+    overall.append(D('span','status-symbol',status==='Approved'?'✓':status==='Not Approved'?'×':status==='Pending Verification'?'⚠':'?'));
+  }
+  overall.append(D('span','',STATUS_CLASSES[status]?status:'Not assessed'));
+  const warning=$('#status-warning');
+  warning.hidden=!result?.warnings?.includes('Requires Expert Review');
+  warning.textContent=warning.hidden?'':'Requires Expert Review';
+  const root=$('#current-decisions'), updates=$('#change-summary');
+  root.replaceChildren(); updates.replaceChildren();
+  $('#raw-response').textContent=result?JSON.stringify(result,null,2):'';
+  if (!result?.task_decisions?.some(f=>f.status)) root.append(D('p','muted','No scoped decisions recorded yet.'));
+  for (const f of result?.task_decisions || []) {
+    if (!f.status) continue;
+    const item=D('div','finding');
+    item.append(D('strong','',decisionLabel(f.decision_id)), D('span','status-text '+statusClass(f.status),STATUS_CLASSES[f.status]?f.status:'Status unavailable'));
+    root.append(item);
+  }
+  if (!result) updates.append(D('p','muted','Decision updates will appear here.'));
+  else if (!result.task_decisions?.length && !result.decision_summary?.retired?.length) updates.append(D('p','muted','No scoped decision updates recorded.'));
+  else {
+    const groups=decisionUpdates(result);
+    for (const [key,title] of [['reassessed','Reassessed'],['preserved','Preserved'],['retired','No longer applicable'],['unresolved','Still unresolved']]) {
+      if (!groups[key].length) continue;
+      const box=D('div','update '+key); box.append(D('h4','',title+' ('+groups[key].length+')'));
+      for (const f of groups[key]) {
+        const row=D('div','update-item');
+        row.append(D('strong','',decisionLabel(typeof f==='string'?f:f.decision_id)));
+        if (key==='reassessed') {
+          row.append(D('p','',f.triggers?.length?'Changed conditions: '+f.triggers.map(x=>x.replaceAll('_',' ')).join(', '):'Assessment evaluated.'));
+          const same=f.previous_status===f.status;
+          row.append(D('span','status-text '+statusClass(f.status),same?'Status unchanged: '+f.status:(f.previous_status?f.previous_status+' → ':'')+f.status));
+        } else if (key==='preserved') row.append(D('p','','No relevant conditions changed.'));
+        else if (key==='unresolved') row.append(D('p','',f.reason||'Verification or information remains outstanding.'));
+        else row.append(D('p','','No longer applicable to the assessed conditions.'));
+        box.append(row);
+      }
+      updates.append(box);
+    }
+  }
+  renderEvidence(supportingPassages(result));
+}
+function appendMessage(kind, body, result) {
   if ($('#messages').querySelector('.empty-chat')) $('#messages').replaceChildren();
-  const item = D('article', 'chat-bubble ' + kind);
-  const heading = D('div', 'bubble-heading', label);
-  if (status) heading.append(D('span', 'assessment-tag', status));
-  item.append(heading, D('p', '', body || 'No response provided.'));
-  $('#messages').append(item);
-  $('#messages').scrollTop = $('#messages').scrollHeight;
+  const item=D('article','chat-bubble '+kind);
+  if (kind==='assistant') {
+    const heading=D('div','bubble-heading'); heading.append(hardhat(),D('span','','CRS-RAG')); item.append(heading);
+  }
+  item.append(D('p','',body || 'No response provided.'));
+  if (result) {
+    if (result.conflicts?.length) item.append(D('p','','Conflicting reports: '+result.conflicts.join('; ')));
+    const actions=(result.required_actions||[]).filter(action=>action && !String(body||'').includes(action));
+    if (actions.length) {
+      item.append(D('h4','','Required actions')); const ul=D('ul');
+      for (const action of actions) ul.append(D('li','',action)); item.append(ul);
+    }
+    const evidence=supportingPassages(result), seen=new Set();
+    if (evidence.length) {
+      const p=D('p','reference-line','OSHA references: ');
+      for (const source of evidence) {
+        const cite=source.citation||source.id;
+        if (!cite||seen.has(cite)) continue;
+        if (seen.size) p.append(document.createTextNode(', ')); seen.add(cite);
+        const url=officialUrl(source.source_url);
+        if (url) { const a=D('a','',cite); a.href=url; a.target='_blank'; a.rel='noopener noreferrer'; p.append(a); }
+        else p.append(document.createTextNode(cite));
+      }
+      if (seen.size) item.append(p);
+    } else if (result.retrieved_osha?.length) {
+      item.append(D('p','evidence-note','Related OSHA passages were retrieved, but supporting citations were not verified.'));
+    }
+    if (result.warnings?.includes('Requires Expert Review')) item.append(D('p','evidence-note','Requires Expert Review.'));
+    if (result.mode && result.mode!=='azure_openai') item.append(D('p','evidence-note','Rule-based assessment; live model inference not used.'));
+  }
+  $('#messages').append(item); $('#messages').scrollTop=$('#messages').scrollHeight;
 }
+function renderConversation() {
+  const c=state.active;
+  $('#messages').replaceChildren();
+  if (!c?.turns.length) {
+    const empty=D('div','empty-chat');
+    empty.append(D('h3','','Start with a site description'),D('p','',c?.branch!=='base'?'This scenario is isolated from actual conditions. Submit a report to assess its own conditions.':'Describe the work and known site conditions. You can correct or update them in later messages.'));
+    $('#messages').append(empty);
+  }
+  for (const turn of c?.turns || []) {
+    appendMessage('user',turn.user_text);
+    appendMessage('assistant',turn.result.answer,turn.result);
+  }
+  renderAssessment(c?.turns.at(-1)?.result);
+}
+function resetDetails() {
+  $('#scenario-id').textContent='New assessment'; $('#version').textContent='No state yet';
+  for (const name of ['decisions','graph','history']) $('#'+name).replaceChildren(D('p','muted','No scenario data yet.'));
+  $('#conversation-state').textContent='Ready to begin';
+}
+function clearScenario() {
+  state.scenario=null; state.branch='base';
+  resetDetails(); renderSidebar(); renderConversation(); alertError('');
+}
+function startNew(scope='actual') {
+  if (state.loading) return;
+  state.cases=state.cases.filter(c=>c.sid||c.turns.length);
+  const c=newCase(scope); state.cases.unshift(c); state.active=c;
+  clearScenario(); rememberCases(); $('#message').value='';
+}
+async function selectCase(c) {
+  if (state.loading) return;
+  alertError(''); setBusy(true);
+  try {
+    let view=null, turns=c.turns;
+    if (c.sid) {
+      const path=encodeURIComponent(c.sid), branch=encodeURIComponent(c.branch);
+      [view,turns]=await Promise.all([api('/api/crs/scenarios/'+path+'?branch='+branch),api('/api/crs/assistant/'+path+'/history?branch='+branch)]);
+    }
+    c.turns=turns; state.active=c; state.scenario=view; state.branch=c.branch;
+    if (c.name==='Untitled assessment' && turns.length) c.name=turns[0].user_text.slice(0,55);
+    renderSidebar(); renderConversation(); resetDetails(); $('#message').value='';
+    if (view) { renderScenario(view); await refreshDetails(); }
+    rememberCases();
+  } catch(err) { alertError(err.message); }
+  finally { setBusy(false); }
+}
+async function restoreCases() {
+  let selected='';
+  try { selected=sessionStorage.getItem(HISTORY_KEY)||''; } catch {}
+  state.active=null; state.cases=[];
+  startNew(); setBusy(true);
+  try {
+    const rows=await api('/api/crs/web/assessments');
+    state.cases=rows.map(c=>({id:crypto.randomUUID(),sid:c.scenario_id,branch:c.branch,scope:c.scope,name:c.name,turns:[]}));
+    const c=state.cases.find(x=>x.sid+'|'+x.branch===selected)||state.cases[0];
+    if (c) { setBusy(false); await selectCase(c); }
+    else { setBusy(false); startNew(); }
+  } catch(err) { alertError(err.message); }
+  finally { setBusy(false); }
+}
+$('#reset-scenario').addEventListener('click',()=>startNew());
+$('#settings').addEventListener('click',()=>$('#research').showModal());
+$('#scope').addEventListener('change',async event=>{
+  const scope=event.target.value, parent=state.active;
+  if (!parent||scope===parent.scope||state.loading) return;
+  if (scope==='actual') {
+    const base=state.cases.find(c=>c.sid&&c.sid===parent.sid&&c.branch==='base'&&c.scope==='actual');
+    if (base) await selectCase(base); else startNew('actual');
+    return;
+  }
+  if (!parent.sid) { startNew(scope); return; }
+  setBusy(true); alertError('');
+  try {
+    const name=scope+'-'+crypto.randomUUID().replaceAll('-','').slice(0,20);
+    const view=await api('/api/crs/scenarios/'+encodeURIComponent(parent.sid)+'/branches','POST',{name,from_branch:parent.branch,scope});
+    const c=newCase(scope); c.sid=view.scenario_id; c.branch=view.branch; c.name=parent.name.slice(0,55)+' ('+scope+')';
+    state.cases.unshift(c); state.active=c; state.scenario=view; state.branch=c.branch;
+    resetDetails(); renderScenario(view); renderConversation(); await refreshDetails(); rememberCases(); $('#message').value='';
+  } catch(err) { alertError(err.message); }
+  finally { setBusy(false); }
+});
 function renderScenario(view) {
   $('#scenario-id').textContent = view.scenario_id || 'New scenario';
   $('#version').textContent = 'Version ' + view.version + ' · ' + state.branch;
@@ -159,7 +346,7 @@ function renderScenario(view) {
 function renderEvidence(list, rootSelector = '#evidence') {
   const root = $(rootSelector);
   root.replaceChildren();
-  if (!list?.length) return root.append(D('p', 'muted', 'No directly retrieved source passages for this request.'));
+  if (!list?.length) return root.append(D('p', 'muted', 'No supporting paragraph identified.'));
   for (const item of list) {
     const article = D('article', 'source-result');
     const heading = D('div', 'source-heading');
@@ -180,8 +367,7 @@ function renderEvidence(list, rootSelector = '#evidence') {
     }
     if (item.edition) {
       article.append(D('small', 'source-edition',
-        'Historical ' + item.edition + ' · supplied CFR PDF · page ' + item.pdf_page +
-        ' · charts/figures may require original PDF'));
+        'Annual edition ' + item.edition + (item.pdf_page ? ' · PDF page ' + item.pdf_page : '')));
     } else {
       article.append(D('small', 'source-edition', 'Official source-text retrieval snapshot'));
     }
@@ -244,42 +430,29 @@ $('#source-browser-form').addEventListener('submit', async (event) => {
     root.replaceChildren(D('p', 'form-error', err.message));
   }
 });
-$('#message').addEventListener('input', () => { $('#message-count').textContent = $('#message').value.length + ' / 2000'; });
-$('#message-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (state.loading) return;
-  const text = $('#message').value.trim();
-  if (!text) return;
-  state.loading = true;
-  $('#send').disabled = true;
-  $('#send').textContent = 'Analyzing...';
-  alertError('');
+
+$('#message-form').addEventListener('submit',async event=>{
+  event.preventDefault(); if (state.loading||!state.active) return;
+  const text=$('#message').value.trim(); if(!text) return;
+  const c=state.active;
+  setBusy(true); alertError('');
   try {
-    const result = await api('/api/crs/assistant', 'POST', {
-      text, scenario_id: state.scenario?.scenario_id || undefined,
-      expected_version: state.scenario?.version, branch: state.branch
-    });
-    appendMessage('user', 'YOUR REPORT', text);
-    appendMessage('assistant', result.mode === 'azure_openai' ? 'GROUNDED MODEL ANALYSIS' : 'RETRIEVAL / RULE-BASED ANALYSIS',
-                  result.answer + (result.conflicts?.length ? '\nConflicting reports: ' + result.conflicts.join('; ') : ''),
-                  result.status);
-    if (result.scenario) {
-      state.scenario = result.scenario;
-      renderScenario(result.scenario);
-      await refreshDetails();
+    if (!c.sid) {
+      const view=await api('/api/crs/web/assessments','POST',{scope:c.scope,name:text.slice(0,55)});
+      c.sid=view.scenario_id; c.branch=view.branch; c.name=text.slice(0,55);
+      state.scenario=view; state.branch=c.branch; rememberCases(); renderSidebar();
     }
-    renderEvidence(result.retrieved_osha || result.cited_osha);
-    if (result.citation_attribution === 'retrieval_only') {
-      $('#conversation-state').textContent = 'Retrieved sources shown; model citations require verification';
-    }
-    if (result.warnings?.length) $('#conversation-state').textContent = result.warnings[0];
-    $('#message').value = '';
-    $('#message-count').textContent = '0 / 2000';
-  } catch (err) { alertError(err.message); }
-  finally {
-    state.loading = false;
-    $('#send').disabled = false;
-    $('#send').textContent = 'Analyze scenario';
-  }
+    const result=await api('/api/crs/assistant','POST',{text,scenario_id:c.sid,expected_version:state.scenario?.version,branch:c.branch});
+    if (!STATUS_CLASSES[result.status] || typeof result.answer!=='string') throw new Error('Unexpected assessment response.');
+    c.turns.push({user_text:text,result});
+    if (c.name==='Untitled assessment') c.name=text.slice(0,55);
+    if(result.scenario) { state.scenario=result.scenario; c.sid=result.scenario.scenario_id; c.branch=result.scenario.branch; state.branch=c.branch; renderScenario(result.scenario); }
+    renderConversation(); rememberCases(); $('#message').value='';
+    if(result.scenario) await refreshDetails();
+    if(result.warnings?.length) $('#conversation-state').textContent=result.warnings.join(' | ');
+  } catch(err){ alertError(err.message); }
+  finally {setBusy(false);}
 });
 boot();
+
+}
